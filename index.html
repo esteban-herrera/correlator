@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Correlator — UiPath → Power Automate Desktop</title>
+<meta name="description" content="Mapping audit surface: UiPath source correlated to Power Automate Desktop output."/>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style> html,body,#root{height:100%;margin:0;} body{background:#F3EEE2;} </style>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+
+const { useState, useEffect, useMemo } = React;
+
+/* inline SVG icons (lucide paths) — drops the lucide-react dependency */
+const _mk = (inner) => ({ size = 14, strokeWidth = 2, style, className, ...rest }) =>
+  React.createElement('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth, strokeLinecap: 'round', strokeLinejoin: 'round', style, className,
+    dangerouslySetInnerHTML: { __html: inner }, ...rest });
+
+const FileCode2     = _mk('<path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5z"/><path d="m9 13-2 2 2 2"/><path d="m13 13 2 2-2 2"/>');
+const Search        = _mk('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>');
+const ArrowRight    = _mk('<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>');
+const AlertTriangle = _mk('<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>');
+const Ban           = _mk('<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>');
+const GitFork       = _mk('<circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V9"/><path d="M12 12v3"/>');
+const Merge         = _mk('<path d="m8 6 4-4 4 4"/><path d="M12 2v10.3a4 4 0 0 1-1.17 2.83L4 22"/><path d="m20 22-5-5"/>');
+const Equal         = _mk('<line x1="5" x2="19" y1="9" y2="9"/><line x1="5" x2="19" y1="15" y2="15"/>');
+const ShieldCheck   = _mk('<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>');
+const Lock          = _mk('<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>');
+const Braces        = _mk('<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>');
+const X             = _mk('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');
+const Pin           = _mk('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>');
+
+/* ────────────────────────────────────────────────────────────────────────
+   CORRELATOR — UiPath → Power Automate Desktop mapping audit surface
+   • Lanes: source ◂ gutter ▸ target (1:N / N:1 stay local, no tangle)
+   • Variables drawer: slides over, taxonomy-coded, shows injected/dropped
+   • Step flyouts: hover to preview, click to pin — params + mitigations
+──────────────────────────────────────────────────────────────────────── */
+
+const STATUS = {
+  direct:    { label: "Direct",    sym: "1:1", glyph: Equal,         color: "#1F3CE0", note: "One-to-one" },
+  expanded:  { label: "Expanded",  sym: "1:N", glyph: GitFork,       color: "#0F766E", note: "One-to-many" },
+  collapsed: { label: "Collapsed", sym: "N:1", glyph: Merge,         color: "#6D28D9", note: "Many-to-one" },
+  review:    { label: "Review",    sym: "⚠",   glyph: AlertTriangle, color: "#B45309", note: "Needs verification" },
+  gap:       { label: "Gap",       sym: "✕",   glyph: Ban,           color: "#B91C1C", note: "No equivalent" },
+};
+
+const TAX = {
+  carried:  { label: "Carried",  color: "#5E6B57", desc: "Unchanged" },
+  renamed:  { label: "Renamed",  color: "#1F3CE0", desc: "Convention rename" },
+  coerced:  { label: "Coerced",  color: "#B45309", desc: "Type changed" },
+  injected: { label: "Injected", color: "#0F766E", desc: "New in PAD" },
+  dropped:  { label: "Dropped",  color: "#B91C1C", desc: "No destination" },
+};
+
+const PROJECT = {
+  name: "InvoiceProcessing", source: "UiPath Studio 23.10",
+  target: "Power Automate Desktop 2.x", runId: "mig_8f3a21", runAt: "2026·06·05  09:14",
+};
+
+const WORKFLOWS = [
+  { id: "main", name: "Main.xaml", acts: 9, done: true },
+  { id: "get",  name: "GetInvoices.xaml", acts: 6 },
+  { id: "row",  name: "ProcessRow.xaml", acts: 11 },
+  { id: "send", name: "SendConfirmation.xaml", acts: 4 },
+];
+
+const CORRELATIONS = [
+  {
+    id: 1, type: "direct", confidence: 99,
+    source: [{ kind: "Assign", name: "Set in_FilePath", detail: 'in_FilePath = "C:\\Invoices\\"',
+      params: [["Variable", "in_FilePath"], ["Value", "C:\\Invoices\\"], ["Type", "String"]] }],
+    target: [{ kind: "Set variable", name: "FilePath", detail: "FilePath ▸ C:\\Invoices\\",
+      params: [["Name", "%FilePath%"], ["Value", "C:\\Invoices\\"], ["Type", "Text"]] }],
+    vars: [{ from: "in_FilePath : String", to: "FilePath : Text", flag: null }],
+    notes: "Direct literal assignment. No transformation required.", warnings: [],
+  },
+  {
+    id: 2, type: "expanded", confidence: 92,
+    source: [{ kind: "Excel · Read Range", name: "Read Invoice Sheet", detail: 'invoices.xlsx · range "A1"',
+      params: [["Workbook", "invoices.xlsx"], ["Range", '"A1"'], ["AddHeaders", "True"], ["Output", "dt_Invoices"]] }],
+    target: [
+      { kind: "Launch Excel", name: "Launch Excel — invoices.xlsx", detail: "→ %ExcelInstance%",
+        params: [["Document", "invoices.xlsx"], ["Visible", "False"], ["Instance", "%ExcelInstance%"]],
+        mitigation: ["Confirm the workbook path resolves on the runtime machine."] },
+      { kind: "Read from worksheet", name: "Read worksheet", detail: "→ %ExcelData%",
+        params: [["Instance", "%ExcelInstance%"], ["Retrieve", "All values"], ["FirstLineNames", "True"], ["Output", "%ExcelData%"]],
+        mitigation: ["Set the worksheet name explicitly — PAD reads the active sheet by default."] },
+      { kind: "Close Excel", name: "Close instance", detail: "%ExcelInstance%",
+        params: [["Instance", "%ExcelInstance%"], ["BeforeClose", "Save document"]] },
+    ],
+    vars: [{ from: "dt_Invoices : DataTable", to: "ExcelData : Datatable", flag: null }],
+    notes: "A single UiPath Read Range maps to PAD's explicit launch → read → close lifecycle.",
+    warnings: ["PAD threads an explicit %ExcelInstance% handle through all three actions — verify the worksheet name; PAD defaults to the first sheet."],
+  },
+  {
+    id: 3, type: "collapsed", confidence: 95,
+    source: [
+      { kind: "Open Browser", name: "Open Browser", detail: "Chrome",
+        params: [["BrowserType", "Chrome"], ["NewSession", "True"]] },
+      { kind: "Navigate To", name: "Navigate To", detail: "→ in_PortalUrl",
+        params: [["Url", "in_PortalUrl"], ["Timeout", "30s"]] },
+    ],
+    target: [{ kind: "Launch new Chrome", name: "Launch Chrome", detail: "→ %PortalUrl%",
+      params: [["InitialUrl", "%PortalUrl%"], ["WindowState", "Maximized"], ["Instance", "%Browser%"]],
+      mitigation: ["Verify the Chrome browser extension/driver is installed in the runtime environment."] }],
+    vars: [{ from: "in_PortalUrl : String", to: "PortalUrl : Text", flag: null }],
+    notes: "PAD's Launch Chrome accepts the initial URL directly, collapsing Open Browser + Navigate To into one action.",
+    warnings: [],
+  },
+  {
+    id: 4, type: "review", confidence: 64,
+    source: [{ kind: "Click", name: 'Click "Submit"', detail: '<webctrl id="btnSubmit" />',
+      params: [["Selector", '<webctrl id="btnSubmit"/>'], ["ClickType", "Single"], ["MouseButton", "Left"]] }],
+    target: [{ kind: "Click UI element", name: "Click %UISubmit%", detail: "in window",
+      params: [["UI element", "%UISubmit%"], ["ClickType", "Left click"], ["Window", "Portal"]],
+      mitigation: ["Re-capture %UISubmit% against the live portal.", "Translated selector is best-effort and may not resolve at runtime."] }],
+    vars: [{ from: "Selector : String", to: "UI element : UIElement", flag: "strategy" }],
+    notes: "UiPath attribute selector translated to a PAD UI-element capture stored in the repository. Selector strategy differs.",
+    warnings: ["Best-effort translation — re-capture the element against the live portal or it may not resolve at runtime."],
+  },
+  {
+    id: 5, type: "review", confidence: 71,
+    source: [{ kind: "Type Into", name: 'Type Into "Amount"', detail: "Text: in_Amount.ToString()",
+      params: [["Selector", '<webctrl id="amount"/>'], ["Text", "in_Amount.ToString()"], ["EmptyField", "True"]] }],
+    target: [{ kind: "Populate text field", name: "Populate %AmountField%", detail: "in window",
+      params: [["UI element", "%AmountField%"], ["Text", "%AmountText%"], ["EmulateTyping", "False"]],
+      mitigation: ["Validate the decimal separator for the portal locale.", "Double→Text conversion is implicit — pin the format with FormatNumber if needed."] }],
+    vars: [{ from: "in_Amount : Double", to: "AmountText : Text", flag: "coerce" }],
+    notes: "Double → Text coercion inserted. PAD populate actions require Text.",
+    warnings: ["Confirm decimal separator matches the portal locale ( ',' vs '.' )."],
+  },
+  {
+    id: 6, type: "direct", confidence: 97,
+    source: [{ kind: "Send SMTP Mail Message", name: "Send confirmation", detail: "SMTP",
+      params: [["Server", "in_SmtpHost"], ["Port", "587"], ["To", "in_ToAddr"], ["Security", "SSL/TLS"]] }],
+    target: [{ kind: "Send email", name: "Send email", detail: "SMTP",
+      params: [["SMTPServer", "%SmtpServer%"], ["Port", "587"], ["To", "%To%"], ["EnableSSL", "True"]],
+      mitigation: ["Move SMTP credentials into PAD's secured input fields, not plain variables."] }],
+    vars: [
+      { from: "in_SmtpHost : String", to: "SmtpServer : Text", flag: null },
+      { from: "in_ToAddr : String", to: "To : Text", flag: null },
+    ],
+    notes: "Maps cleanly to PAD's Send email action. SMTP credentials moved to PAD's secured fields.",
+    warnings: [],
+  },
+  {
+    id: 7, type: "gap", confidence: 0,
+    source: [{ kind: "Invoke Code (C#)", name: "NormalizeVendor()", detail: "inline C# · 18 lines",
+      params: [["Language", "C#"], ["In args", "vendorRaw"], ["Out args", "vendorClean"], ["Code", "18 lines"]],
+      mitigation: ["No PAD inline-C# equivalent.", "Rebuild with PAD text actions, or externalise as a 'Run .NET script' action."] }],
+    target: [{ kind: "—", name: "No PAD equivalent", detail: "manual reimplementation", placeholder: true,
+      params: [["Status", "Unmapped"]], mitigation: ["Manual reimplementation required."] }],
+    vars: [{ from: "vendorRaw : String", to: "— no target —", flag: "gap" }],
+    notes: "PAD has no inline C# execution. No automatic equivalent exists.",
+    warnings: ["Rebuild with PAD text actions, or externalise as a 'Run .NET script' / PowerShell action."],
+  },
+];
+
+const VARIABLES = [
+  { id: "v1",  tax: "renamed",  from: { n: "in_FilePath", t: "String" },   to: { n: "%FilePath%", t: "Text" },               lane: 1, step: "Set in_FilePath",      note: "Dropped in_ prefix; Pascal-cased to PAD convention." },
+  { id: "v11", tax: "carried",  from: { n: "LogPath", t: "Text" },         to: { n: "%LogPath%", t: "Text" },                lane: 1, step: "(config constant)",    note: "Preserved verbatim — value and type unchanged." },
+  { id: "v2",  tax: "renamed",  from: { n: "dt_Invoices", t: "DataTable" },to: { n: "%ExcelData%", t: "Datatable" },         lane: 2, step: "Read Invoice Sheet",    note: "Renamed during the Excel read." },
+  { id: "v3",  tax: "injected", from: null,                                to: { n: "%ExcelInstance%", t: "Excel instance" },lane: 2, step: "Launch Excel",         note: "New handle PAD requires to thread launch → read → close. No UiPath ancestor." },
+  { id: "v4",  tax: "renamed",  from: { n: "in_PortalUrl", t: "String" },  to: { n: "%PortalUrl%", t: "Text" },              lane: 3, step: "Navigate To",           note: "" },
+  { id: "v5",  tax: "injected", from: null,                                to: { n: "%Browser%", t: "Browser instance" },    lane: 3, step: "Launch Chrome",        note: "Browser session handle introduced by PAD." },
+  { id: "v6",  tax: "coerced",  from: { n: "Selector", t: "String" },      to: { n: "%UISubmit%", t: "UIElement" },          lane: 4, step: 'Click "Submit"',       note: "Selector string re-expressed as a captured UI element — strategy differs.", flag: "strategy" },
+  { id: "v7",  tax: "injected", from: null,                                to: { n: "UISubmit", t: "UI repo entry" },        lane: 4, step: "Click UI element",     note: "Stored in PAD's UI element repository. No UiPath object equivalent." },
+  { id: "v8",  tax: "coerced",  from: { n: "in_Amount", t: "Double" },     to: { n: "%AmountText%", t: "Text" },             lane: 5, step: 'Type Into "Amount"',   note: "Double→Text. Verify decimal separator for locale.", flag: "coerce" },
+  { id: "v9",  tax: "renamed",  from: { n: "in_SmtpHost", t: "String" },   to: { n: "%SmtpServer%", t: "Text" },             lane: 6, step: "Send confirmation",    note: "" },
+  { id: "v10", tax: "renamed",  from: { n: "in_ToAddr", t: "String" },     to: { n: "%To%", t: "Text" },                     lane: 6, step: "Send confirmation",    note: "" },
+  { id: "v12", tax: "dropped",  from: { n: "vendorRaw", t: "String" },     to: null,                                         lane: 7, step: "Invoke Code (C#)",     note: "Consumed only inside the unmigrated C# block." },
+  { id: "v13", tax: "dropped",  from: { n: "vendorClean", t: "String" },   to: null,                                         lane: 7, step: "Invoke Code (C#)",     note: "Output of the orphaned C# routine." },
+];
+
+/* ── geometry ── */
+const H = 80, G = 14, WG = 96;
+const laneHeight = (n) => n * H + (n - 1) * G;
+function connectors(leftN, rightN) {
+  const rows = Math.max(leftN, rightN), laneH = laneHeight(rows), c = laneH / 2;
+  const yOf = (i, n) => c + (i - (n - 1) / 2) * (H + G);
+  const paths = [];
+  const push = (ly, ry) => paths.push(`M0,${ly} C${WG / 2},${ly} ${WG / 2},${ry} ${WG},${ry}`);
+  if (leftN === 1) for (let r = 0; r < rightN; r++) push(yOf(0, 1), yOf(r, rightN));
+  else if (rightN === 1) for (let l = 0; l < leftN; l++) push(yOf(l, leftN), yOf(0, 1));
+  else { const m = Math.min(leftN, rightN); for (let i = 0; i < m; i++) push(yOf(i, leftN), yOf(i, rightN)); }
+  return { paths, laneH };
+}
+const keyFor = (lane, side, idx) => `${lane}-${side}-${idx}`;
+
+/* ── step flyout (hover preview / click pin) ── */
+function StepFlyout({ item, side, accent, pinned, onClose }) {
+  const mit = item.mitigation || [];
+  return (
+    <div className={`flyout ${side}`} onClick={(e) => e.stopPropagation()}>
+      <span className="fly-caret" style={{ borderColor: accent }} />
+      <div className="fly-head">
+        <span className="fly-kind" style={{ color: item.placeholder ? "#B91C1C" : accent }}>{item.kind}</span>
+        {pinned
+          ? <button className="fly-x" onClick={onClose}><X size={12} /></button>
+          : <span className="fly-hint">click to pin</span>}
+      </div>
+      <div className="fly-name">{item.name}</div>
+      {item.params && (
+        <div className="fly-params">
+          {item.params.map(([k, v], i) => (
+            <div key={i} className="fly-p"><span className="fly-pk">{k}</span><span className="fly-pv">{v}</span></div>
+          ))}
+        </div>
+      )}
+      {mit.length > 0 && (
+        <div className="fly-mit">
+          <div className="fly-mit-h"><AlertTriangle size={11} strokeWidth={2.4} /> Suggested mitigation</div>
+          {mit.map((m, i) => <div key={i} className="fly-mit-i">{m}</div>)}
+        </div>
+      )}
+      {pinned && <div className="fly-pinned"><Pin size={10} /> pinned</div>}
+    </div>
+  );
+}
+
+function ItemCard({ item, side, accent, laneId, idx, hoveredKey, pinnedKey, setHovered, setPinned, setSelected }) {
+  const myKey = keyFor(laneId, side, idx);
+  const isPinned = pinnedKey === myKey;
+  const isHovered = hoveredKey === myKey;
+  const show = isHovered || (isPinned && !hoveredKey);
+  return (
+    <div
+      className={`item ${item.placeholder ? "ghost" : ""} ${side} ${show ? "active" : ""}`}
+      style={{ height: H, color: accent }}
+      onMouseEnter={() => setHovered(myKey)}
+      onMouseLeave={() => setHovered(null)}
+      onClick={(e) => { e.stopPropagation(); setSelected(laneId); setPinned(isPinned ? null : myKey); }}
+    >
+      <div className="item-kind" style={{ color: item.placeholder ? "#B91C1C" : accent }}>{item.kind}</div>
+      <div className="item-name">{item.name}</div>
+      {item.detail && <div className="item-detail">{item.detail}</div>}
+      {show && <StepFlyout item={item} side={side} accent={item.placeholder ? "#B91C1C" : accent}
+        pinned={isPinned} onClose={() => setPinned(null)} />}
+    </div>
+  );
+}
+
+function Lane({ c, selected, onSelect, index, ...fly }) {
+  const meta = STATUS[c.type];
+  const { paths, laneH } = connectors(c.source.length, c.target.length);
+  const dashed = c.type === "gap";
+  const itemProps = { accent: meta.color, laneId: c.id, ...fly, setSelected: onSelect };
+  return (
+    <div className={`lane ${selected ? "sel" : ""}`} role="button" tabIndex={0}
+      onClick={() => onSelect(c.id)} style={{ animationDelay: `${index * 60}ms` }}>
+      <div className="lane-tag" style={{ color: meta.color, borderColor: meta.color }}>{meta.sym}&nbsp;{meta.label}</div>
+      <div className="lane-grid">
+        <div className="side" style={{ height: laneH }}>
+          {c.source.map((it, i) => <ItemCard key={i} item={it} side="left" idx={i} {...itemProps} />)}
+        </div>
+        <div className="gutter" style={{ height: laneH, width: WG }}>
+          <svg width={WG} height={laneH} style={{ overflow: "visible" }}>
+            {paths.map((d, i) => (
+              <path key={i} d={d} fill="none" stroke={meta.color}
+                strokeWidth={selected ? 2.2 : 1.6} strokeDasharray={dashed ? "4 4" : "1"}
+                pathLength={dashed ? undefined : 1} className={dashed ? "" : "draw"}
+                style={{ animationDelay: `${index * 60 + 120}ms`, opacity: selected ? 1 : 0.6 }} />
+            ))}
+          </svg>
+          <span className="junction" style={{ borderColor: meta.color, color: meta.color }}>{meta.sym}</span>
+        </div>
+        <div className="side" style={{ height: laneH }}>
+          {c.target.map((it, i) => <ItemCard key={i} item={it} side="right" idx={i} {...itemProps} />)}
+        </div>
+      </div>
+      <div className="conf" style={{ color: meta.color }}>{c.type === "gap" ? "—" : `${c.confidence}%`}</div>
+    </div>
+  );
+}
+
+function Inspector({ c }) {
+  const meta = STATUS[c.type], Glyph = meta.glyph;
+  const tgt = c.target.filter(t => !t.placeholder).length;
+  return (
+    <div className="insp">
+      <div className="insp-head">
+        <span className="insp-badge" style={{ background: meta.color }}><Glyph size={13} strokeWidth={2.4} /> {meta.label}</span>
+        <span className="insp-conf">{c.type === "gap" ? "no match" : `confidence ${c.confidence}%`}</span>
+      </div>
+      <div className="insp-mapline">{c.source.length} source {c.source.length === 1 ? "activity" : "activities"}
+        <ArrowRight size={12} style={{ margin: "0 7px", color: meta.color }} />{tgt} PAD {tgt === 1 ? "action" : "actions"}</div>
+      <Section label="UiPath source">{c.source.map((s, i) => <KV key={i} item={s} />)}</Section>
+      <Section label="Power Automate Desktop">{c.target.map((t, i) => <KV key={i} item={t} ph />)}</Section>
+      <Section label="Variables & coercion">
+        <div className="vars">{c.vars.map((v, i) => (
+          <div key={i} className="varrow">
+            <span className="vfrom">{v.from}</span><ArrowRight size={11} className="varr" /><span className="vto">{v.to}</span>
+            {v.flag && <span className={`vflag f-${v.flag}`}>{v.flag}</span>}
+          </div>))}</div>
+      </Section>
+      <Section label="Migrator note"><p className="note">{c.notes}</p></Section>
+      {c.warnings.length > 0 && (
+        <Section label="Warnings">{c.warnings.map((w, i) => (
+          <div key={i} className="warn"><AlertTriangle size={13} strokeWidth={2.2} /> <span>{w}</span></div>))}</Section>)}
+      <div className="insp-actions">
+        <button className="act act-primary" disabled><ShieldCheck size={13} /> Mark verified</button>
+        <button className="act" disabled><GitFork size={13} /> Override mapping</button>
+        <div className="ro"><Lock size={11} /> read-only · audit mode</div>
+      </div>
+    </div>
+  );
+}
+const KV = ({ item, ph }) => (
+  <div className="kv">
+    <div className="kv-k" style={{ color: ph && item.placeholder ? "#B91C1C" : undefined }}>{item.kind}</div>
+    <div className="kv-v">{item.name}{item.detail ? <span className="dim"> · {item.detail}</span> : null}</div>
+  </div>
+);
+const Section = ({ label, children }) => (
+  <div className="insp-sec"><div className="insp-sec-label">{label}</div>{children}</div>
+);
+
+/* ── variables drawer ── */
+function VarDrawer({ open, onClose, onJump }) {
+  const [f, setF] = useState("all");
+  const counts = useMemo(() => {
+    const k = { carried: 0, renamed: 0, coerced: 0, injected: 0, dropped: 0 };
+    VARIABLES.forEach(v => k[v.tax]++); return k;
+  }, []);
+  const rows = VARIABLES.filter(v => f === "all" || v.tax === f);
+  return (
+    <>
+      <div className={`scrim ${open ? "on" : ""}`} onClick={onClose} />
+      <aside className={`drawer ${open ? "on" : ""}`}>
+        <div className="dr-head">
+          <div>
+            <div className="dr-title">Variable Map</div>
+            <div className="dr-sub">{VARIABLES.length} variables · {counts.injected} injected · {counts.dropped} dropped</div>
+          </div>
+          <button className="dr-x" onClick={onClose}><X size={16} /></button>
+        </div>
+        <div className="dr-chips">
+          <button className={`chip ${f === "all" ? "on" : ""}`} onClick={() => setF("all")}>All<span className="chip-n">{VARIABLES.length}</span></button>
+          {Object.entries(TAX).map(([k, m]) => (
+            <button key={k} className={`chip ${f === k ? "on" : ""}`} onClick={() => setF(k)}
+              style={f === k ? { borderColor: m.color, color: m.color } : undefined}>
+              <span className="chip-dot" style={{ background: m.color }} />{m.label}<span className="chip-n">{counts[k]}</span>
+            </button>))}
+        </div>
+        <div className="dr-colh"><span>UiPath</span><span>Power Automate Desktop</span></div>
+        <div className="dr-list">
+          {rows.map(v => {
+            const m = TAX[v.tax];
+            return (
+              <div key={v.id} className="vrow" onClick={() => onJump(v.lane)}>
+                <span className="vtax" style={{ background: m.color }}>{m.label}</span>
+                <div className="vbody">
+                  <div className="vside">
+                    {v.from
+                      ? <><span className="vn">{v.from.n}</span><span className="vt">{v.from.t}</span></>
+                      : <span className="vnew">— new —</span>}
+                  </div>
+                  <ArrowRight size={12} className="vmid" style={{ color: m.color }} />
+                  <div className="vside r">
+                    {v.to
+                      ? <><span className="vn">{v.to.n}</span><span className="vt">{v.to.t}</span></>
+                      : <span className="vdrop">— dropped —</span>}
+                  </div>
+                </div>
+                {v.note && <div className="vnote">{v.note}</div>}
+                <div className="vref">Main · {v.step} ↗</div>
+              </div>);
+          })}
+        </div>
+      </aside>
+    </>
+  );
+}
+
+function App() {
+  const [selected, setSelected] = useState(4);
+  const [filter, setFilter] = useState("all");
+  const [q, setQ] = useState("");
+  const [drawer, setDrawer] = useState(false);
+  const [hoveredKey, setHovered] = useState(null);
+  const [pinnedKey, setPinned] = useState(null);
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") { setDrawer(false); setPinned(null); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const counts = useMemo(() => {
+    const k = { direct: 0, expanded: 0, collapsed: 0, review: 0, gap: 0 };
+    CORRELATIONS.forEach(c => k[c.type]++); return k;
+  }, []);
+  const total = CORRELATIONS.length, mapped = total - counts.gap;
+  const visible = CORRELATIONS.filter(c =>
+    (filter === "all" || c.type === filter) &&
+    (q === "" || (c.source[0].name + c.target[0].name + c.source[0].kind).toLowerCase().includes(q.toLowerCase())));
+  const current = CORRELATIONS.find(c => c.id === selected) || CORRELATIONS[0];
+  const flyProps = { hoveredKey, pinnedKey, setHovered, setPinned };
+
+  return (
+    <div className="app">
+      <style>{CSS}</style>
+      <div className="grain" />
+
+      <header className="top">
+        <div className="top-l">
+          <div className="brand">CORRELATOR</div>
+          <div className="proj">
+            <span className="proj-name">{PROJECT.name}</span>
+            <span className="proj-flow">{PROJECT.source} <ArrowRight size={12} className="flowarr" /> {PROJECT.target}</span>
+          </div>
+        </div>
+        <div className="top-r">
+          <div className="cov">
+            <div className="cov-num">{Math.round((mapped / total) * 100)}<span>%</span></div>
+            <div className="cov-cap">mapped · {mapped}/{total} units</div>
+          </div>
+          <div className="cov-bar">
+            {["direct", "expanded", "collapsed", "review", "gap"].map(t => counts[t] > 0 &&
+              <span key={t} title={STATUS[t].label} style={{ flex: counts[t], background: STATUS[t].color }} />)}
+          </div>
+          <div className="run">run {PROJECT.runId} · {PROJECT.runAt}</div>
+        </div>
+      </header>
+
+      <div className="body">
+        <aside className="rail">
+          <div className="rail-h">Workflows</div>
+          {WORKFLOWS.map(w => (
+            <div key={w.id} className={`wf ${w.done ? "wf-on" : ""}`}>
+              <FileCode2 size={14} strokeWidth={1.8} /><span className="wf-name">{w.name}</span><span className="wf-acts">{w.acts}</span>
+            </div>))}
+          <div className="rail-h" style={{ marginTop: 26 }}>Legend</div>
+          {Object.entries(STATUS).map(([k, m]) => (
+            <div key={k} className="leg"><span className="leg-dot" style={{ background: m.color }} />
+              <span className="leg-l">{m.label}</span><span className="leg-n">{m.note}</span></div>))}
+        </aside>
+
+        <main className="main">
+          <div className="bar">
+            <div className="chips">
+              <Chip on={filter === "all"} onClick={() => setFilter("all")} label="All" n={total} />
+              {Object.entries(STATUS).map(([k, m]) => (
+                <Chip key={k} on={filter === k} onClick={() => setFilter(k)} label={m.label} n={counts[k]} color={m.color} />))}
+            </div>
+            <div className="bar-r">
+              <button className={`varbtn ${drawer ? "on" : ""}`} onClick={() => setDrawer(d => !d)}>
+                <Braces size={13} strokeWidth={2} /> Variables<span className="varbtn-n">{VARIABLES.length}</span>
+              </button>
+              <div className="search"><Search size={13} strokeWidth={2} />
+                <input placeholder="filter activities…" value={q} onChange={e => setQ(e.target.value)} /></div>
+            </div>
+          </div>
+
+          <div className="cols">
+            <div className="col-h left">◤ UiPath Source</div>
+            <div className="col-h mid">map</div>
+            <div className="col-h right">Power Automate Desktop ◥</div>
+          </div>
+
+          <div className="lanes">
+            {visible.map((c, i) => (
+              <Lane key={c.id} c={c} index={i} selected={c.id === selected} onSelect={setSelected} {...flyProps} />))}
+            {visible.length === 0 && <div className="empty">no correlations match this filter</div>}
+          </div>
+        </main>
+
+        <Inspector c={current} />
+      </div>
+
+      <VarDrawer open={drawer} onClose={() => setDrawer(false)}
+        onJump={(lane) => { setSelected(lane); setPinned(null); setDrawer(false); }} />
+    </div>
+  );
+}
+
+function Chip({ on, onClick, label, n, color }) {
+  return (
+    <button className={`chip ${on ? "on" : ""}`} onClick={onClick}
+      style={on && color ? { borderColor: color, color } : undefined}>
+      {color && <span className="chip-dot" style={{ background: color }} />}{label}<span className="chip-n">{n}</span>
+    </button>);
+}
+
+const CSS = `
+* { box-sizing:border-box; margin:0; padding:0; }
+.app { --paper:#F3EEE2; --paper2:#EBE3D2; --card:#FBF7EE; --ink:#1B1812; --soft:#6E6555; --line:#D9CFBB; --line2:#C9BDA4;
+  font-family:'JetBrains Mono',monospace; color:var(--ink); background:var(--paper); height:100vh;
+  display:flex; flex-direction:column; position:relative; overflow:hidden; font-size:13px; letter-spacing:-0.1px; }
+.grain { position:fixed; inset:0; pointer-events:none; z-index:99; opacity:.035;
+  background-image:radial-gradient(circle at 1px 1px,#000 1px,transparent 0); background-size:4px 4px; }
+
+.top { display:flex; justify-content:space-between; align-items:center; padding:16px 24px;
+  border-bottom:1.5px solid var(--ink); background:var(--paper); animation:fade .5s ease both; }
+.top-l { display:flex; align-items:baseline; gap:22px; }
+.brand { font-weight:700; letter-spacing:3px; font-size:13px; }
+.proj { display:flex; flex-direction:column; gap:2px; }
+.proj-name { font-family:'Fraunces',serif; font-size:21px; font-weight:600; letter-spacing:-.5px; }
+.proj-flow { font-size:11px; color:var(--soft); display:flex; align-items:center; gap:5px; }
+.flowarr { color:var(--ink); }
+.top-r { display:flex; align-items:center; gap:18px; }
+.cov { text-align:right; }
+.cov-num { font-family:'Fraunces',serif; font-size:30px; font-weight:600; line-height:1; }
+.cov-num span { font-size:15px; color:var(--soft); }
+.cov-cap { font-size:10px; color:var(--soft); letter-spacing:.3px; }
+.cov-bar { display:flex; width:180px; height:9px; border:1.5px solid var(--ink); }
+.cov-bar span { display:block; } .cov-bar span + span { border-left:1.5px solid var(--paper); }
+.run { font-size:10px; color:var(--soft); letter-spacing:.3px; }
+
+.body { flex:1; display:grid; grid-template-columns:208px 1fr 332px; min-height:0; position:relative; }
+.rail { border-right:1.5px solid var(--ink); padding:18px 14px; overflow:auto; background:var(--paper); }
+.rail-h { font-size:10px; letter-spacing:2px; text-transform:uppercase; color:var(--soft); margin-bottom:10px; }
+.wf { display:flex; align-items:center; gap:8px; padding:7px 8px; color:var(--soft); border:1px solid transparent; }
+.wf-on { background:var(--ink); color:var(--paper); }
+.wf-name { flex:1; font-size:12px; } .wf-acts { font-size:10px; opacity:.6; }
+.leg { display:flex; align-items:center; gap:8px; padding:5px 8px; }
+.leg-dot { width:9px; height:9px; flex:none; }
+.leg-l { font-size:11px; font-weight:600; } .leg-n { font-size:9px; color:var(--soft); margin-left:auto; }
+
+.main { display:flex; flex-direction:column; min-height:0; }
+.bar { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 20px;
+  border-bottom:1px solid var(--line); background:var(--paper); }
+.bar-r { display:flex; align-items:center; gap:10px; }
+.chips { display:flex; gap:6px; flex-wrap:wrap; }
+.chip { font-family:inherit; font-size:11px; padding:5px 10px; background:var(--card); border:1px solid var(--line2);
+  color:var(--soft); cursor:pointer; display:flex; align-items:center; gap:6px; transition:.12s; }
+.chip:hover { border-color:var(--ink); color:var(--ink); }
+.chip.on { background:var(--ink); color:var(--paper); border-color:var(--ink); font-weight:600; }
+.chip.on .chip-n { color:var(--paper); }
+.chip-dot { width:7px; height:7px; } .chip-n { color:var(--soft); }
+.varbtn { font-family:inherit; font-size:11px; padding:6px 11px; background:var(--ink); color:var(--paper);
+  border:1.5px solid var(--ink); cursor:pointer; display:flex; align-items:center; gap:7px; font-weight:600; transition:.12s; }
+.varbtn:hover { background:#000; }
+.varbtn.on { background:var(--card); color:var(--ink); }
+.varbtn-n { background:rgba(255,255,255,.22); padding:0 5px; } .varbtn.on .varbtn-n { background:var(--line2); }
+.search { display:flex; align-items:center; gap:7px; border:1px solid var(--line2); background:var(--card); padding:6px 10px; color:var(--soft); }
+.search input { font-family:inherit; font-size:12px; border:none; background:none; outline:none; width:140px; color:var(--ink); }
+
+.cols { display:grid; grid-template-columns:1fr ${WG}px 1fr; padding:12px 20px 4px; }
+.col-h { font-size:10px; letter-spacing:2px; text-transform:uppercase; color:var(--soft); font-weight:600; }
+.col-h.left { padding-left:14px; } .col-h.right { text-align:right; padding-right:14px; } .col-h.mid { text-align:center; opacity:.5; }
+
+.lanes { flex:1; overflow:auto; padding:8px 20px 28px; display:flex; flex-direction:column; gap:14px; }
+.lane { display:block; cursor:pointer; padding:14px 16px; border:1.5px solid var(--line2); background:var(--card);
+  position:relative; animation:rise .5s ease both; transition:border-color .14s,background .14s,transform .14s; outline:none; }
+.lane:hover { border-color:var(--ink); }
+.lane.sel { border-color:var(--ink); background:#FFFDF7; box-shadow:5px 5px 0 var(--ink); transform:translate(-1px,-1px); }
+.lane:focus-visible { box-shadow:0 0 0 2px var(--ink); }
+.lane-tag { position:absolute; top:-8px; left:14px; font-size:9px; font-weight:700; letter-spacing:1px;
+  background:var(--card); border:1.5px solid; padding:1px 6px; text-transform:uppercase; }
+.lane.sel .lane-tag { background:#FFFDF7; }
+.conf { position:absolute; top:-8px; right:14px; font-size:11px; font-weight:700; background:var(--card); padding:0 6px; }
+.lane.sel .conf { background:#FFFDF7; }
+.lane-grid { display:grid; grid-template-columns:1fr ${WG}px 1fr; align-items:center; }
+.side { display:flex; flex-direction:column; gap:${G}px; justify-content:center; }
+.gutter { position:relative; }
+.gutter svg { position:absolute; inset:0; }
+.junction { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); font-size:9px; font-weight:700;
+  background:var(--card); border:1.5px solid; padding:2px 5px; z-index:2; }
+.lane.sel .junction { background:#FFFDF7; }
+
+.item { position:relative; border:1px solid var(--line2); background:var(--paper); padding:10px 13px;
+  display:flex; flex-direction:column; justify-content:center; gap:2px; cursor:pointer; transition:.12s; }
+.item.left { border-left:3px solid currentColor; align-items:flex-start; text-align:left; }
+.item.right { border-right:3px solid currentColor; align-items:flex-end; text-align:right; }
+.item:hover { background:#fff; }
+.item.active { background:#fff; box-shadow:0 0 0 1.5px currentColor inset; }
+.item.ghost { border-style:dashed; background:repeating-linear-gradient(45deg,var(--paper),var(--paper) 6px,#F0E8D8 6px,#F0E8D8 12px); }
+.item-kind { font-size:9px; font-weight:700; letter-spacing:.8px; text-transform:uppercase; }
+.item-name { font-size:12.5px; font-weight:600; color:var(--ink); max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.item-detail { font-size:10px; color:var(--soft); max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+/* flyout */
+.flyout { position:absolute; top:-2px; width:252px; background:#FFFDF7; border:1.5px solid var(--ink);
+  box-shadow:6px 6px 0 rgba(27,24,18,.16); padding:11px 13px; z-index:40; text-align:left; cursor:default;
+  animation:pop .14s ease both; }
+.flyout.left { left:calc(100% + 14px); } .flyout.right { right:calc(100% + 14px); }
+.fly-caret { position:absolute; top:18px; width:9px; height:9px; background:#FFFDF7; border-left:1.5px solid; border-bottom:1.5px solid; }
+.flyout.left .fly-caret { left:-6px; transform:rotate(45deg); }
+.flyout.right .fly-caret { right:-6px; transform:rotate(-135deg); }
+.fly-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.fly-kind { font-size:9px; font-weight:700; letter-spacing:.8px; text-transform:uppercase; }
+.fly-hint { font-size:8.5px; color:var(--soft); letter-spacing:.4px; }
+.fly-x { border:none; background:none; cursor:pointer; color:var(--soft); display:flex; padding:0; }
+.fly-x:hover { color:var(--ink); }
+.fly-name { font-size:13px; font-weight:600; margin:3px 0 8px; line-height:1.3; }
+.fly-params { display:flex; flex-direction:column; gap:4px; border-top:1px solid var(--line); padding-top:8px; }
+.fly-p { display:flex; justify-content:space-between; gap:10px; font-size:10.5px; }
+.fly-pk { color:var(--soft); text-transform:uppercase; letter-spacing:.4px; font-size:9px; padding-top:1px; }
+.fly-pv { color:var(--ink); font-weight:600; text-align:right; word-break:break-all; }
+.fly-mit { margin-top:9px; border-top:1px solid var(--line); padding-top:8px; }
+.fly-mit-h { font-size:9px; font-weight:700; letter-spacing:.5px; text-transform:uppercase; color:#B45309;
+  display:flex; align-items:center; gap:5px; margin-bottom:5px; }
+.fly-mit-i { font-size:10.5px; line-height:1.45; color:var(--ink); padding-left:16px; position:relative; margin-bottom:3px; }
+.fly-mit-i:before { content:"›"; position:absolute; left:4px; color:#B45309; font-weight:700; }
+.fly-pinned { margin-top:8px; font-size:8.5px; letter-spacing:.5px; text-transform:uppercase; color:var(--soft);
+  display:flex; align-items:center; gap:4px; }
+
+.empty { color:var(--soft); text-align:center; padding:60px; font-size:12px; }
+
+/* inspector */
+.insp { border-left:1.5px solid var(--ink); background:var(--paper); padding:18px 18px 0; overflow:auto; display:flex; flex-direction:column; }
+.insp-head { display:flex; align-items:center; justify-content:space-between; }
+.insp-badge { color:#fff; font-size:10px; font-weight:700; letter-spacing:.5px; text-transform:uppercase; padding:4px 9px;
+  display:flex; align-items:center; gap:5px; }
+.insp-conf { font-size:10px; color:var(--soft); }
+.insp-mapline { font-size:11px; color:var(--soft); display:flex; align-items:center; margin:12px 0 4px; }
+.insp-sec { border-top:1px solid var(--line); padding:13px 0; }
+.insp-sec-label { font-size:9px; letter-spacing:2px; text-transform:uppercase; color:var(--soft); margin-bottom:9px; }
+.kv { margin-bottom:8px; }
+.kv-k { font-size:9px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; color:var(--soft); }
+.kv-v { font-size:12.5px; font-weight:600; } .dim { color:var(--soft); font-weight:400; }
+.vars { display:flex; flex-direction:column; gap:7px; }
+.varrow { display:flex; align-items:center; gap:6px; font-size:11px; flex-wrap:wrap; }
+.varr { color:var(--soft); flex:none; }
+.vflag { font-size:8px; font-weight:700; text-transform:uppercase; letter-spacing:.5px; padding:1px 5px; margin-left:auto; }
+.f-coerce,.f-strategy { background:#FBE9CF; color:#8A5208; } .f-gap { background:#F6D8D5; color:#8E1A12; }
+.note { font-size:12px; line-height:1.55; }
+.warn { display:flex; gap:8px; font-size:11.5px; line-height:1.5; color:#8A5208; margin-bottom:8px; }
+.warn svg { flex:none; margin-top:2px; }
+.insp-actions { margin-top:auto; border-top:1px solid var(--line); padding:14px 0 18px; display:flex; flex-direction:column;
+  gap:8px; position:sticky; bottom:0; background:var(--paper); }
+.act { font-family:inherit; font-size:12px; font-weight:600; padding:9px; border:1.5px solid var(--line2); background:var(--card);
+  color:var(--soft); display:flex; align-items:center; justify-content:center; gap:7px; cursor:not-allowed; opacity:.7; }
+.act-primary { border-color:var(--ink); }
+.ro { font-size:9.5px; color:var(--soft); display:flex; align-items:center; gap:5px; justify-content:center; letter-spacing:.5px; }
+
+/* drawer */
+.scrim { position:absolute; inset:0; background:rgba(27,24,18,.28); opacity:0; pointer-events:none; transition:opacity .2s; z-index:60; }
+.scrim.on { opacity:1; pointer-events:auto; }
+.drawer { position:absolute; top:0; right:0; bottom:0; width:472px; max-width:92%; background:var(--paper);
+  border-left:1.5px solid var(--ink); box-shadow:-12px 0 40px rgba(27,24,18,.18); transform:translateX(100%);
+  transition:transform .26s cubic-bezier(.4,0,.2,1); z-index:61; display:flex; flex-direction:column; }
+.drawer.on { transform:translateX(0); }
+.dr-head { display:flex; justify-content:space-between; align-items:flex-start; padding:18px 20px 14px; border-bottom:1.5px solid var(--ink); }
+.dr-title { font-family:'Fraunces',serif; font-size:20px; font-weight:600; }
+.dr-sub { font-size:10.5px; color:var(--soft); margin-top:2px; }
+.dr-x { border:1.5px solid var(--line2); background:var(--card); cursor:pointer; padding:6px; display:flex; color:var(--ink); }
+.dr-x:hover { border-color:var(--ink); }
+.dr-chips { display:flex; flex-wrap:wrap; gap:6px; padding:12px 20px; border-bottom:1px solid var(--line); }
+.dr-colh { display:flex; justify-content:space-between; padding:10px 20px 0; font-size:9px; letter-spacing:2px;
+  text-transform:uppercase; color:var(--soft); font-weight:600; }
+.dr-list { flex:1; overflow:auto; padding:8px 20px 24px; display:flex; flex-direction:column; gap:8px; }
+.vrow { border:1px solid var(--line2); background:var(--card); padding:11px 12px; cursor:pointer; transition:.12s; position:relative; }
+.vrow:hover { border-color:var(--ink); transform:translateX(-2px); }
+.vtax { color:#fff; font-size:8px; font-weight:700; letter-spacing:.5px; text-transform:uppercase; padding:2px 6px; }
+.vbody { display:flex; align-items:center; gap:8px; margin-top:8px; }
+.vside { display:flex; flex-direction:column; gap:1px; flex:1; min-width:0; } .vside.r { align-items:flex-end; text-align:right; }
+.vn { font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+.vt { font-size:9px; color:var(--soft); text-transform:uppercase; letter-spacing:.3px; }
+.vnew { font-size:11px; color:#0F766E; font-weight:600; font-style:italic; }
+.vdrop { font-size:11px; color:#B91C1C; font-weight:600; font-style:italic; }
+.vmid { flex:none; }
+.vnote { font-size:10px; color:var(--soft); line-height:1.45; margin-top:8px; border-top:1px dashed var(--line); padding-top:7px; }
+.vref { font-size:9px; color:var(--soft); margin-top:6px; letter-spacing:.3px; }
+.vrow:hover .vref { color:var(--ink); }
+
+@keyframes fade { from { opacity:0; } to { opacity:1; } }
+@keyframes rise { from { opacity:0; transform:translateY(9px); } to { opacity:1; transform:translateY(0); } }
+@keyframes draw { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
+@keyframes pop { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:translateY(0); } }
+.draw { animation:draw .7s ease both; }
+
+@media (max-width:1080px){ .body{ grid-template-columns:1fr 320px; } .rail{ display:none; } }
+@media (max-width:820px){ .body{ grid-template-columns:1fr; } .insp{ display:none; } }
+`;
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App));
+</script>
+</body>
+</html>
